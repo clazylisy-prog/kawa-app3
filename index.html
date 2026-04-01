@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>宝くじ 軽量安定版 v1</title>
+<style>
+body{margin:0;background:#0f172a;color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
+.wrap{padding:12px;max-width:1400px;margin:0 auto}
+.card{background:#111827;border:1px solid #334155;border-radius:14px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select,input{background:#0b1220;color:#e5e7eb;border:1px solid #334155;border-radius:10px;padding:8px 10px;font:inherit}
+button.active{background:#16a34a}
+.small{color:#94a3b8;font-size:12px}
+.zoomHost{overflow:auto;border:1px solid #334155;border-radius:12px;background:#0b1220}
+.zoomInner{transform-origin:top left}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.kpi{background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px}
+.kpi .v{font-size:18px;font-weight:700}
+.ticket{background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px;margin-bottom:8px}
+.badge{display:inline-block;padding:3px 8px;border-radius:999px;background:#1f2937;border:1px solid #334155;font-size:12px;margin:0 6px 6px 0}
+svg text{font-size:11px;fill:#e5e7eb}
+.panel{display:none}.panel.active{display:block}
+.predWrap{display:grid;grid-template-columns:320px 1fr;gap:12px}
+.out{white-space:pre-wrap;line-height:1.5;background:#0b1220;border:1px solid #334155;border-radius:12px;padding:12px}
+@media(max-width:900px){.predWrap{grid-template-columns:1fr}}
+</style>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="川宝田">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h2 style="margin:0 0 8px">宝くじ 軽量安定版 v1</h2>
+    <div class="small">data フォルダの JSON を差し替えて更新できる常設向け版。</div>
+  </div>
+
+  <div class="card">
+    <div class="row" id="gameTabs">
+      <button data-game="loto6" class="active">ロト6</button>
+      <button data-game="loto7">ロト7</button>
+      <button data-game="miniloto">ミニロト</button>
+      <button data-game="numbers3">N3</button>
+      <button data-game="numbers4">N4</button>
+    </div>
+    <div class="row" style="margin-top:8px" id="viewTabs">
+      <button data-view="river" class="active">川</button>
+      <button data-view="predict">宝田</button>
+      <button data-view="update">更新</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="small">表示件数<select id="windowSel"><option>10</option><option>30</option><option selected>50</option><option>100</option></select></label>
+      <label class="small">並び<select id="orderSel"><option value="desc" selected>新しい順</option><option value="asc">古い順</option></select></label>
+      <label class="small">ズーム<input type="range" id="zoomRange" min="50" max="160" value="100"><span id="zoomVal">100%</span></label>
+      <label class="small">川線<select id="riverMode"><option value="full" selected>通常</option><option value="strong">強い流れ</option><option value="off">OFF</option></select></label>
+    </div>
+  </div>
+
+  <div class="card"><div class="kpis" id="kpis"></div></div>
+
+  <div id="riverPanel" class="panel active">
+    <div class="card zoomHost"><div class="zoomInner" id="zoomInner"><div id="chart"></div></div></div>
+  </div>
+
+  <div id="predictPanel" class="panel">
+    <div class="predWrap">
+      <div class="card">
+        <div class="row">
+          <label class="small">参照回数<select id="predLookback"><option>20</option><option selected>30</option><option>50</option><option>100</option></select></label>
+          <label class="small">Pool<select id="predPool"><option>12</option><option selected>15</option><option>18</option></select></label>
+          <label class="small">口数<select id="predTickets"><option>3</option><option>5</option><option selected>6</option><option>10</option></select></label>
+          <button id="runPred">予想生成</button>
+        </div>
+        <div class="out" id="predMeta">ロト系を選んで「予想生成」を押す</div>
+      </div>
+      <div class="card"><div id="predOut">(未生成)</div></div>
+    </div>
+  </div>
+
+  <div id="updatePanel" class="panel">
+    <div class="card">
+      <div class="out">常設更新は data フォルダの JSON 差し替えで行います。
+この画面では一時読込だけできます。</div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <input type="file" id="importFile" accept=".json,.csv">
+        <button id="importBtn">一時読込</button>
+        <button id="resetBtn">元データに戻す</button>
+      </div>
+      <div class="out" id="updateStatus">未実行</div>
+    </div>
+  </div>
+</div>
+<script>
+const META = {
+  loto6:{type:'loto',max:43,picks:6,zones:[[1,14,'low'],[15,28,'mid'],[29,43,'high']],target:[2,2,2],oddEven:['3:3','4:2','2:4']},
+  loto7:{type:'loto',max:37,picks:7,zones:[[1,12,'low'],[13,24,'mid'],[25,37,'high']],target:[2,2,3],oddEven:['4:3','3:4']},
+  miniloto:{type:'loto',max:31,picks:5,zones:[[1,10,'low'],[11,20,'mid'],[21,31,'high']],target:[2,1,2],oddEven:['3:2','2:3']},
+  numbers3:{type:'numbers',picks:3,places:['百','十','一']},
+  numbers4:{type:'numbers',picks:4,places:['千','百','十','一']}
+};
+let INITIAL = null, STORE = null, currentGame='loto6';
+const labelW=88, topH=28, cellW=22, rowH=22, gap=4;
+function el(id){return document.getElementById(id);}
+function fmt(n){return String(n).padStart(2,'0');}
+async function loadAll(){
+  const names=['loto6','loto7','miniloto','numbers3','numbers4'];
+  const loaded={};
+  for(const name of names){
+    const res = await fetch(`data/${name}.json`);
+    loaded[name] = await res.json();
+  }
+  INITIAL = JSON.parse(JSON.stringify(loaded));
+  STORE = JSON.parse(JSON.stringify(loaded));
+  updateTabs(); showView('river'); renderRiver();
+}
+function rowsFor(game, customCount=null){
+  let rows=[...STORE[game]];
+  const n=customCount||Number(el('windowSel').value);
+  rows=rows.slice(-n);
+  if(el('orderSel').value==='desc') rows=rows.reverse();
+  return rows;
+}
+function zoneName(game,n){
+  const zones=META[game].zones||[];
+  for(const [a,b,name] of zones) if(n>=a&&n<=b) return name;
+  return '';
+}
+function zoneFill(z){
+  if(z==='low') return 'rgba(59,130,246,.12)';
+  if(z==='mid') return 'rgba(34,197,94,.10)';
+  return 'rgba(250,204,21,.10)';
+}
+function setZoom(){
+  const z=Number(el('zoomRange').value);
+  el('zoomVal').textContent=z+'%';
+  el('zoomInner').style.transform=`scale(${z/100})`;
+}
+function updateTabs(){
+  document.querySelectorAll('#gameTabs button').forEach(b=>b.classList.toggle('active', b.dataset.game===currentGame));
+  const loto = META[currentGame].type==='loto';
+  document.querySelector('[data-view="predict"]').style.display = loto ? 'inline-block' : 'none';
+  if(!loto && document.querySelector('#viewTabs button.active').dataset.view==='predict') showView('river');
+}
+function showView(v){
+  document.querySelectorAll('#viewTabs button').forEach(b=>b.classList.toggle('active', b.dataset.view===v));
+  el('riverPanel').classList.toggle('active', v==='river');
+  el('predictPanel').classList.toggle('active', v==='predict');
+  el('updatePanel').classList.toggle('active', v==='update');
+}
+function makeKPIs(rows){
+  const meta=META[currentGame];
+  if(meta.type==='loto'){
+    const latest=rows[0];
+    const avg=(rows.reduce((a,r)=>a+r.main.reduce((x,y)=>x+y,0),0)/rows.length).toFixed(1);
+    let carry=0;
+    for(let i=0;i<rows.length-1;i++){
+      const s=new Set(rows[i+1].main);
+      carry+=rows[i].main.filter(n=>s.has(n)).length;
+    }
+    const odd=latest.main.filter(x=>x%2===1).length;
+    el('kpis').innerHTML=`
+      <div class="kpi"><div class="small">最新回</div><div class="v">#${latest.drawNo}</div></div>
+      <div class="kpi"><div class="small">最新数字</div><div class="v" style="font-size:14px">${latest.main.join(' ')}</div></div>
+      <div class="kpi"><div class="small">合計平均</div><div class="v">${avg}</div></div>
+      <div class="kpi"><div class="small">奇偶</div><div class="v">${odd}:${latest.main.length-odd}</div></div>
+      <div class="kpi"><div class="small">平均引っ張り</div><div class="v">${(carry/Math.max(rows.length-1,1)).toFixed(2)}</div></div>
+      <div class="kpi"><div class="small">件数</div><div class="v">${rows.length}</div></div>`;
+  } else {
+    const latest=rows[0];
+    el('kpis').innerHTML=`
+      <div class="kpi"><div class="small">最新回</div><div class="v">#${latest.drawNo}</div></div>
+      <div class="kpi"><div class="small">最新当選</div><div class="v">${latest.number}</div></div>
+      <div class="kpi"><div class="small">件数</div><div class="v">${rows.length}</div></div>`;
+  }
+}
+function drawLoto(rows){
+  const meta=META[currentGame], cols=meta.max;
+  const width=labelW+cols*(cellW+gap)+20, height=topH+rows.length*(rowH+gap)+20;
+  const mode=el('riverMode').value;
+  let svg=`<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`;
+  svg+=`<rect x="0" y="0" width="${width}" height="${height}" fill="#0b1220"/>`;
+  for(let n=1;n<=cols;n++){
+    const x=labelW+(n-1)*(cellW+gap);
+    svg+=`<rect x="${x}" y="0" width="${cellW}" height="${height}" fill="${zoneFill(zoneName(currentGame,n))}"/>`;
+    svg+=`<text x="${x+cellW/2}" y="18" text-anchor="middle">${fmt(n)}</text>`;
+  }
+  const pos={};
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i], y=topH+i*(rowH+gap);
+    svg+=`<text x="8" y="${y+15}">#${r.drawNo}</text>`;
+    for(let n=1;n<=cols;n++){
+      const x=labelW+(n-1)*(cellW+gap);
+      svg+=`<rect x="${x}" y="${y}" width="${cellW}" height="${rowH}" fill="transparent" stroke="#243041" stroke-width="1"/>`;
+      if(r.main.includes(n)|| (r.bonus||[]).includes(n)) pos[`${i}_${n}`]=[x+cellW/2,y+rowH/2];
+    }
+  }
+  if(mode!=='off'){
+    for(let i=0;i<rows.length-1;i++){
+      const cur=rows[i], prev=rows[i+1];
+      for(const n of cur.main){
+        let cands=prev.main.map(p=>[p,Math.abs(p-n)]).filter(x=>x[1]<=2);
+        if(mode==='strong') cands=cands.filter(x=>x[1]<=1);
+        if(!cands.length) continue;
+        cands.sort((a,b)=>a[1]-b[1]);
+        const p=cands[0][0], a=pos[`${i}_${n}`], b=pos[`${i+1}_${p}`];
+        if(!a||!b) continue;
+        const color=(p===n)?'#facc15':'#22c55e';
+        const sw=(p===n)?3.2:2;
+        svg+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" opacity="0.92"/>`;
+      }
+    }
+  }
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i], y=topH+i*(rowH+gap);
+    for(let n=1;n<=cols;n++){
+      if(r.main.includes(n)|| (r.bonus||[]).includes(n)){
+        const x=labelW+(n-1)*(cellW+gap);
+        const fill=r.main.includes(n)?'#ef4444':'#facc15';
+        svg+=`<rect x="${x+2}" y="${y+2}" width="${cellW-4}" height="${rowH-4}" rx="5" fill="${fill}"/>`;
+        svg+=`<text x="${x+cellW/2}" y="${y+15}" text-anchor="middle" fill="${r.main.includes(n)?'#fff':'#111827'}">${fmt(n)}</text>`;
+      }
+    }
+  }
+  svg+='</svg>';
+  el('chart').innerHTML=svg;
+}
+function drawNumbers(rows){
+  const meta=META[currentGame], places=meta.picks, mode=el('riverMode').value;
+  const sectionGap=26, width=labelW+10*(cellW+gap)+20, sectionH=topH+rows.length*(rowH+gap)+24, totalH=places*sectionH+(places-1)*sectionGap+20;
+  let svg=`<svg width="${width}" height="${totalH}" viewBox="0 0 ${width} ${totalH}" xmlns="http://www.w3.org/2000/svg">`;
+  svg+=`<rect x="0" y="0" width="${width}" height="${totalH}" fill="#0b1220"/>`;
+  for(let place=0; place<places; place++){
+    const oy=place*(sectionH+sectionGap);
+    svg+=`<text x="8" y="${oy+16}" font-weight="700">${meta.places[place]}の川</text>`;
+    for(let d=0; d<=9; d++){
+      const x=labelW+d*(cellW+gap);
+      svg+=`<text x="${x+cellW/2}" y="${oy+18}" text-anchor="middle">${d}</text>`;
+    }
+    const pos=[];
+    for(let i=0;i<rows.length;i++){
+      const r=rows[i], y=oy+topH+i*(rowH+gap);
+      svg+=`<text x="8" y="${y+15}">#${r.drawNo}</text>`;
+      for(let d=0; d<=9; d++){
+        const x=labelW+d*(cellW+gap);
+        svg+=`<rect x="${x}" y="${y}" width="${cellW}" height="${rowH}" fill="transparent" stroke="#243041" stroke-width="1"/>`;
+      }
+      const d=r.digits[place], x=labelW+d*(cellW+gap);
+      pos.push([x+cellW/2,y+rowH/2,d]);
+    }
+    if(mode!=='off'){
+      for(let i=0;i<pos.length-1;i++){
+        const [x1,y1,d1]=pos[i], [x2,y2,d2]=pos[i+1];
+        const diff=Math.abs(d1-d2);
+        if(mode==='strong' && diff>1) continue;
+        const color=diff===0?'#facc15':(diff<=2?'#22c55e':'#64748b');
+        const sw=diff===0?3.2:(diff<=2?2.2:1.2);
+        svg+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" opacity="0.95"/>`;
+      }
+    }
+    for(const [x,y,d] of pos){
+      svg+=`<circle cx="${x}" cy="${y}" r="8.5" fill="#ef4444"/>`;
+      svg+=`<text x="${x}" y="${y+4}" text-anchor="middle" fill="#fff">${d}</text>`;
+    }
+  }
+  svg+='</svg>';
+  el('chart').innerHTML=svg;
+}
+function renderRiver(){
+  const rows=rowsFor(currentGame);
+  updateTabs();
+  makeKPIs(rows);
+  if(META[currentGame].type==='loto') drawLoto(rows); else drawNumbers(rows);
+  setZoom();
+}
+function scoreNumbers(game, lookback=30){
+  const rows=rowsFor(game, lookback).slice().reverse();
+  const max=META[game].max;
+  const freq=Array(max+1).fill(0), recent=Array(max+1).fill(0), lastSeen=Array(max+1).fill(-999), pair=Array(max+1).fill(0);
+  rows.forEach((r,idx)=>{
+    r.main.forEach(n=>{
+      freq[n] += 1;
+      if(idx >= Math.max(0, rows.length-10)) recent[n] += 1;
+      lastSeen[n] = idx;
+    });
+    for(let i=0;i<r.main.length;i++) for(let j=i+1;j<r.main.length;j++){
+      pair[r.main[i]] += 0.1; pair[r.main[j]] += 0.1;
+      if(Math.abs(r.main[i]-r.main[j])===1){ pair[r.main[i]] += 0.35; pair[r.main[j]] += 0.35; }
+      if(r.main[i]%10===r.main[j]%10){ pair[r.main[i]] += 0.25; pair[r.main[j]] += 0.25; }
+    }
+  });
+  const last=rows.length?rows[rows.length-1].main:[];
+  const scores=[];
+  for(let n=1;n<=max;n++){
+    const gap=rows.length-1-lastSeen[n];
+    let s=freq[n]*2 + recent[n]*2.5 + pair[n] + Math.min(gap,12)*0.15;
+    if(last.includes(n)) s += 0.4;
+    const z=zoneName(game,n);
+    if(game==='loto7' && z==='high') s += 0.5;
+    if(game==='miniloto' && z==='mid') s += 0.4;
+    scores.push([n,s]);
+  }
+  scores.sort((a,b)=>b[1]-a[1]);
+  return scores;
+}
+function makePool(game, lookback, size){
+  return scoreNumbers(game, lookback).slice(0,size).map(x=>x[0]).sort((a,b)=>a-b);
+}
+function zoneCounts(game, arr){
+  const c={low:0,mid:0,high:0};
+  arr.forEach(n=>c[zoneName(game,n)]++);
+  return c;
+}
+function oddEvenStr(arr){
+  const odd=arr.filter(x=>x%2===1).length;
+  return `${odd}:${arr.length-odd}`;
+}
+function hasConsecutive(arr){
+  const a=[...arr].sort((x,y)=>x-y);
+  for(let i=0;i<a.length-1;i++) if(a[i+1]===a[i]+1) return true;
+  return false;
+}
+function hasSameTail(arr){
+  const s=new Set();
+  for(const n of arr){ const t=n%10; if(s.has(t)) return true; s.add(t); }
+  return false;
+}
+function validTakarada(game, arr){
+  const z=zoneCounts(game, arr), tgt=META[game].target, keys=['low','mid','high'];
+  for(let i=0;i<3;i++) if(Math.abs(z[keys[i]]-tgt[i])>1) return false;
+  if(!META[game].oddEven.includes(oddEvenStr(arr))) return false;
+  if(!hasConsecutive(arr)) return false;
+  if(!hasSameTail(arr)) return false;
+  return true;
+}
+function sampleWeighted(pool, scores, k){
+  const items=pool.map(n=>({n,w:Math.max(0.1, (scores.find(x=>x[0]===n)||[0,1])[1])}));
+  const chosen=[];
+  while(chosen.length<k && items.length){
+    const total=items.reduce((a,b)=>a+b.w,0);
+    let r=Math.random()*total, idx=0;
+    for(; idx<items.length; idx++){ r -= items[idx].w; if(r<=0) break; }
+    chosen.push(items[idx].n); items.splice(idx,1);
+  }
+  return chosen.sort((a,b)=>a-b);
+}
+function comboScore(game, arr, scores){
+  let s=arr.reduce((a,n)=>a+((scores.find(x=>x[0]===n)||[0,0])[1]),0);
+  const z=zoneCounts(game, arr), tgt=META[game].target;
+  s -= Math.abs(z.low-tgt[0])*1.4 + Math.abs(z.mid-tgt[1])*1.4 + Math.abs(z.high-tgt[2])*1.4;
+  if(hasConsecutive(arr)) s += 1.2;
+  if(hasSameTail(arr)) s += 1.2;
+  if(META[game].oddEven.includes(oddEvenStr(arr))) s += 1.4;
+  return s;
+}
+function overlap(a,b){
+  const sb=new Set(b);
+  return a.filter(x=>sb.has(x)).length;
+}
+function runPred(){
+  if(META[currentGame].type!=='loto'){ el('predOut').innerHTML='(ロト系専用)'; return; }
+  const lookback=Number(el('predLookback').value), poolSize=Number(el('predPool').value), ticketCount=Number(el('predTickets').value);
+  const scores=scoreNumbers(currentGame, lookback);
+  const pool=makePool(currentGame, lookback, poolSize);
+  const picks=META[currentGame].picks;
+  const cands=[];
+  for(let i=0;i<5000;i++){
+    const arr=sampleWeighted(pool, scores, picks);
+    if(arr.length!==picks) continue;
+    if(!validTakarada(currentGame, arr)) continue;
+    cands.push({arr, score:comboScore(currentGame, arr, scores)});
+  }
+  cands.sort((a,b)=>b.score-a.score);
+  const sel=[];
+  for(const c of cands){
+    if(sel.some(x=>overlap(x.arr,c.arr)>Math.max(3,picks-3))) continue;
+    sel.push(c);
+    if(sel.length>=ticketCount) break;
+  }
+  if(!sel.length){ el('predOut').innerHTML='<div class="ticket">条件に合う組み合わせが不足。設定を広げて再実行。</div>'; return; }
+  let html='';
+  sel.forEach((t,i)=>{
+    const z=zoneCounts(currentGame, t.arr);
+    html += `<div class="ticket"><b>${i+1}. ${t.arr.map(fmt).join(' ')}</b><br>
+      <span class="badge">低${z.low} 中${z.mid} 高${z.high}</span>
+      <span class="badge">奇偶 ${oddEvenStr(t.arr)}</span>
+      <span class="badge">連番 ${hasConsecutive(t.arr)?'有':'無'}</span>
+      <span class="badge">末尾 ${hasSameTail(t.arr)?'有':'無'}</span>
+      <span class="badge">score ${t.score.toFixed(2)}</span></div>`;
+  });
+  el('predMeta').textContent=`対象: ${currentGame} / 参照${lookback} / Pool${poolSize}: ${pool.join(', ')}`;
+  el('predOut').innerHTML=html;
+}
+function parseCsvText(game, text){
+  const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  const out=[];
+  if(META[game].type==='loto'){
+    const picks=META[game].picks, max=META[game].max;
+    for(const line of lines){
+      const nums=line.split(/[,\t; ]+/).map(x=>x.replace(/[^\d-]/g,'')).filter(Boolean).map(Number).filter(n=>Number.isFinite(n));
+      const valid=nums.filter(n=>n>=1&&n<=max);
+      if(valid.length<picks) continue;
+      out.push({drawNo:out.length+1,date:'',main:[...new Set(valid.slice(0,picks))].sort((a,b)=>a-b),bonus:[...new Set(valid.slice(picks,picks+2))].sort((a,b)=>a-b)});
+    }
+  } else {
+    const digits=META[game].picks;
+    for(const line of lines){
+      const raw=((line.match(/\d+/g)||[]).join('')).slice(-digits).padStart(digits,'0');
+      if(raw.length!==digits) continue;
+      out.push({drawNo:out.length+1,date:'',number:raw,digits:raw.split('').map(Number)});
+    }
+  }
+  return out;
+}
+async function importTemp(){
+  const f=el('importFile').files[0];
+  if(!f) return;
+  const txt=await f.text();
+  try{
+    let parsed;
+    if(f.name.toLowerCase().endsWith('.json')) parsed=JSON.parse(txt);
+    else parsed=parseCsvText(currentGame, txt);
+    if(!Array.isArray(parsed)||!parsed.length) throw new Error('件数0');
+    STORE[currentGame]=parsed;
+    renderRiver();
+    el('updateStatus').textContent=`${currentGame}: 一時読込 ${parsed.length}件`;
+  }catch(e){
+    el('updateStatus').textContent=`失敗: ${e.message}`;
+  }
+}
+function resetData(){
+  STORE=JSON.parse(JSON.stringify(INITIAL));
+  renderRiver();
+  el('updateStatus').textContent='元データに戻しました';
+}
+document.querySelectorAll('#gameTabs button').forEach(b=>b.addEventListener('click',()=>{ currentGame=b.dataset.game; updateTabs(); renderRiver(); el('predOut').innerHTML='(未生成)'; }));
+document.querySelectorAll('#viewTabs button').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
+el('windowSel').addEventListener('change', renderRiver);
+el('orderSel').addEventListener('change', renderRiver);
+el('zoomRange').addEventListener('input', setZoom);
+el('riverMode').addEventListener('change', renderRiver);
+el('runPred').addEventListener('click', runPred);
+el('importBtn').addEventListener('click', importTemp);
+el('resetBtn').addEventListener('click', resetData);
+loadAll().catch(err=>{document.body.innerHTML='<div style="padding:20px;color:white;background:#0f172a;font-family:sans-serif">読み込み失敗: '+err.message+'</div>';});
+</script>
+
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function() {
+    navigator.serviceWorker.register('./service-worker.js').catch(function(err){ console.log('SW registration failed', err); });
+  });
+}
+</script>
+
+</body>
+</html>
